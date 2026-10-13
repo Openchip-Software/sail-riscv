@@ -952,12 +952,6 @@ let extensions_ordered_for_isa_string = [
   Ext_Zvfh,
   Ext_Zvfhmin,
 
-  // Zvvm
-  Ext_Zvvfmm,
-  Ext_Zvvmm,
-  Ext_Zvvmtls,
-  Ext_Zvvmttls,
-
   // Zvk
   Ext_Zvkb,
   Ext_Zvkg,
@@ -987,6 +981,12 @@ let extensions_ordered_for_isa_string = [
   Ext_Zvl16384b,
   Ext_Zvl32768b,
   Ext_Zvl65536b,
+
+  // Zvvm
+  Ext_Zvvfmm,
+  Ext_Zvvmm,
+  Ext_Zvvmtls,
+  Ext_Zvvmttls,
 
   // Supervisor extensions, ordered alphabetically.
   Ext_Ss1p12,
