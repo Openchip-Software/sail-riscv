@@ -27,6 +27,12 @@ extensions in the RVA23 profiles.
   - Ssccfg
   - Zvl2048b, Zvl4096b, Zvl8192b, Zvl16384b, Zvl32768b, and Zvl65536b
 
+- The following unratified extensions have been added:
+  - IME (Zvvm), the Integrated Matrix Extension family: matrix
+    multiply-accumulate (Zvvmm, Zvvfmm), tile load/store (Zvvmtls,
+    Zvvmttls), and their fine-grained computational and microscaling
+    sub-extensions
+
 - Updates to the [configuration file](../config/config.json.in):
   - The WARL behavior of a reserved or unimplemented encoding written to `mstatus.MPP`
     can now map to the least-privileged implemented mode or keep the previous
