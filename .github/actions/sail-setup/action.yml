@@ -81,8 +81,11 @@ runs:
       if: runner.os == 'Linux' && job.container != null
       shell: bash
       # This is a Rocky container.
+      # TEMPORARY: --nobest works around Rocky mirrors whose Devel repository
+      # still has libstdc++-static 8.5.0-30 while AppStream has gcc 8.5.0-31.
+      # Remove --nobest once the mirrors are in sync (2026-11-26).
       run: |
-        dnf install -y --enablerepo=devel libstdc++-static make gcc gcc-c++ pkg-config gmp-static ninja-build sudo
+        dnf install -y --nobest --enablerepo=devel libstdc++-static make gcc gcc-c++ pkg-config gmp-static ninja-build sudo
 
     # Clang 22 is used for both Ubuntu and Rocky Linux runners. Clang 22 is the only version available in the Rocky
     # dnf repository (though it fails to install if named clang-22 explicitly) and is also available on Ubuntu 26.04
