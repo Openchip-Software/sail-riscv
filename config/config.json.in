@@ -990,7 +990,15 @@
       "supported": false
     },
     "Zvvfmm": {
-      "supported": false
+      "supported": false,
+      // Disclosed treatment rnd of each floating-point group partial sum S
+      // before it is added to C, for every FP-input matrix instruction
+      // (vm=1 and vm=0). The integer-input MX instructions do not use it.
+      // "RND_XCT" - S is not rounded; C + S is rounded once under frm.
+      // "RND_FRM" - S is rounded to the C format under frm, then added.
+      // "RND_RTO" - S is rounded to the C format with round-to-odd, then added.
+      // The specification prefers RND_XCT, then RND_RTO, then RND_FRM.
+      "rnd": "RND_XCT"
     },
     "Zvvfp16fp32mm": {
       "supported": false
