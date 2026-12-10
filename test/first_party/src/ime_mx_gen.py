@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 """Generate the IME microscaling (MX) and floating-point first-party tests.
 
-The generator writes the ten test_ime_mx_*.S tests and test_ime_fp_rows.S.
+The generator writes the thirteen test_ime_mx_*.S tests and
+test_ime_fp_rows.S.
 An independent Python reference of the IME specification pseudocode
 (fp_gemm, fp_scaled_gemm, int_scaled_gemm, read_block_scales) computes the
 expected C tiles and accrued fflags. Each generated test loads A, B, C and
@@ -10,20 +11,27 @@ v0, runs one matrix instruction (as a .word encoding), and compares the C
 register group bytes and fflags. A failing test exits with the number of
 the failing case.
 
-Disclosed FP profile mirrored here: G=1, psm=0 (exact), rnd=frm. Per group,
-the W products are summed exactly into an unrounded group sum S. For vm=0,
+Disclosed FP profile mirrored here: G=1, psm=0 (exact), and rnd = xct (the
+default of extensions.Zvvfmm.rnd), frm or rto; each file states its rnd,
+and a file for a non-default rnd runs with an override that selects it.
+Per group, the W products are summed exactly into an unrounded group sum
+S. For vm=0,
 the paired E8M0 block scales combine into a single internal exponent
 e = unsigned(scale_A) + unsigned(scale_B) - 254 (combine_scale_exponents,
 S:4854; read_block_scales, S:5098); reading and combining the scales
 raises no floating-point exception flags (S:2010-2036). e is applied to S
 as an exact exponent shift (fp_internal_scale; fp_scaled_gemm, S:5268;
-int_scaled_gemm, S:5358), then the scaled sum is rounded once to the C
-format and added to C (another rounding): two rounding points with their
-own flags (S:2100-2109).
+int_scaled_gemm, S:5358). Under rnd=xct the scaled sum is added to C with
+one rounding (fp_add_internal). Under rnd=frm or rnd=rto it is first
+rounded to the C format (under frm, or to odd), then added to C with a
+second rounding: two rounding points with their own flags (S:2100-2113).
+The integer MX path does not use rnd: its scaled dot product is always
+rounded to the C format under frm, then added to C.
 
 Usage:  ime_mx_gen.py [output_dir]      (default: this script's directory)
 """
 
+import functools
 import os
 import random
 import struct
@@ -35,6 +43,11 @@ VLENB = VLEN // 8
 
 # fflags bits.
 NX, UF, OF, DZ, NV = 0x01, 0x02, 0x04, 0x08, 0x10
+
+# Disclosed rnd of the default Sail config (extensions.Zvvfmm.rnd). A test
+# generated for another rnd runs with an override that selects it.
+DEFAULT_RND = "xct"
+RND_CONFIG = {"xct": "RND_XCT", "frm": "RND_FRM", "rto": "RND_RTO"}
 
 # RISC-V frm encodings.
 RNE, RTZ, RDN, RUP, RMM = 0, 1, 2, 3, 4
@@ -136,14 +149,18 @@ def canonical_nan(fmt):
     return pack(fmt, 0, (1 << eb) - 1, frac)
 
 
-def round_int(sign, x, rm):
-    """Round non-negative Fraction x to an integer; returns (r, inexact)."""
+def round_int(sign, x, rm, odd=False):
+    """Round non-negative Fraction x to an integer; returns (r, inexact).
+    With odd=True, round to odd: truncate, then set the least significant
+    bit when inexact (rm is ignored)."""
     r0 = x.numerator // x.denominator
     rem = x - r0
     if rem == 0:
         return r0, False
     half = Fraction(1, 2)
-    if rm == RNE:
+    if odd:
+        up = r0 % 2 == 0
+    elif rm == RNE:
         up = rem > half or (rem == half and r0 % 2 == 1)
     elif rm == RDN:
         up = sign == 1
@@ -165,8 +182,10 @@ def floor_log2(x):
     return e
 
 
-def rnd(fmt, x, rm, fl):
+def rnd(fmt, x, rm, fl, odd=False):
     """Round an exact value to a C format; tininess after rounding.
+    odd=True rounds to odd (fp_round_to_rto) and ignores rm; its overflow
+    gives the largest finite value, as round-towards-zero does.
 
     E5M2 overflows like an IEEE format. E4M3 has no infinity (OCP OFP8
     non-saturating conversion, AMB-03): its largest finite value is
@@ -192,10 +211,10 @@ def rnd(fmt, x, rm, fl):
     if mag == 0:
         return pack(fmt, sign, 0, 0)
     E = floor_log2(mag)
-    r_unb, _ = round_int(sign, mag / Fraction(2) ** (E - mb), rm)
+    r_unb, _ = round_int(sign, mag / Fraction(2) ** (E - mb), rm, odd)
     tiny = (E + (1 if r_unb == 1 << (mb + 1) else 0)) < emin
     q = max(E, emin) - mb
-    r, inexact = round_int(sign, mag / Fraction(2) ** q, rm)
+    r, inexact = round_int(sign, mag / Fraction(2) ** q, rm, odd)
     if r == 1 << (mb + 1):
         r >>= 1
         q += 1
@@ -204,7 +223,7 @@ def rnd(fmt, x, rm, fl):
     frac = r - (1 << mb) if normal else r
     if biased > max_biased or (biased == max_biased and frac > max_frac):
         fl[0] |= OF | NX
-        to_inf = (
+        to_inf = not odd and (
             rm in (RNE, RMM) or (rm == RUP and sign == 0) or (rm == RDN and sign == 1)
         )
         if to_inf:
@@ -224,6 +243,16 @@ def dec_flags(fmt, v, fl):
 
 def fp_add(fmt, a, b, rm, fl):
     return rnd(fmt, add(dec_flags(fmt, a, fl), dec_flags(fmt, b, fl), rm, fl), rm, fl)
+
+
+def accumulate(fmt, acc, S, rnd_mode, rm, fl):
+    """round_group_sum and the final accumulation of the exact (scaled)
+    group sum S into the C element acc, under the disclosed rnd."""
+    if rnd_mode == "xct":
+        # fp_add_internal: C + S exactly, then one rounding.
+        return rnd(fmt, add(dec_flags(fmt, acc, fl), S, rm, fl), rm, fl)
+    term = rnd(fmt, S, rm, fl, odd=(rnd_mode == "rto"))
+    return fp_add(fmt, acc, term, rm, fl)
 
 
 def is_nan(fmt, v):
@@ -361,7 +390,7 @@ def scale_exact(x, e):
     return ("fin", x[1], x[2] * Fraction(2) ** e)
 
 
-def ref_fp_gemm(g, fa, fb, fc, scaled, bs16, rm, A, B, C, v0, fl):
+def ref_fp_gemm(g, fa, fb, fc, scaled, bs16, rm, A, B, C, v0, fl, rnd_mode):
     bsz = (16 if bs16 else 32) if scaled else g.K
     nblk = (g.K + bsz - 1) // bsz
     step_len = g.lam * g.W
@@ -396,12 +425,10 @@ def ref_fp_gemm(g, fa, fb, fc, scaled, bs16, rm, A, B, C, v0, fl):
                             S = prod if S is None else add(S, prod, rm, fl)
                         # fp_internal_scale applies the combined E8M0
                         # exponent to the unrounded exact group sum S
-                        # (S:2010-2036); round_group_sum then rounds the
-                        # scaled sum to fmt_C once (S:2100-2109), and
-                        # accumulating it into C is a separate rounding.
+                        # (S:2010-2036) before any rounding; rnd then
+                        # selects how S reaches C (S:2100-2113).
                         scaled_S = scale_exact(S, scale_exp) if scaled else S
-                        term = rnd(fc, scaled_S, rm, fl)
-                        acc = fp_add(fc, acc, term, rm, fl)
+                        acc = accumulate(fc, acc, scaled_S, rnd_mode, rm, fl)
             put_elem(C, g.sew, ci, canonical_nan(fc) if nan_out else acc)
 
 
@@ -704,9 +731,12 @@ def build_case(
     vl=None,
     op=None,
     note="",
+    rnd_mode=None,
 ):
     """One test case. mode: 'vm1', 'bs32', or 'bs16'. A trap case expects an
-    illegal-instruction exception and an unchanged C group."""
+    illegal-instruction exception and an unchanged C group. rnd_mode is the
+    disclosed rnd the expected values assume (default DEFAULT_RND)."""
+    rnd_mode = rnd_mode or DEFAULT_RND
     alt_a, alt_b, alt = alts
     p = GEOM.get((W, sew), {})
     lam = lam or p["lam"]
@@ -739,7 +769,7 @@ def build_case(
     elif not trap and int_inputs:
         ref_int_gemm(g, fc, bs16, rm, A, B, Cx, v0, fl)
     elif not trap:
-        ref_fp_gemm(g, fa, fb, fc, scaled, bs16, rm, A, B, Cx, v0, fl)
+        ref_fp_gemm(g, fa, fb, fc, scaled, bs16, rm, A, B, Cx, v0, fl, rnd_mode)
     if op is None:
         op = INT_OP[W] if int_inputs else FP_OP[W]
     name = INT_MNEMONIC[W] if int_inputs and scaled else op
@@ -776,8 +806,9 @@ HEADER = """#include "common/encoding.h"
 # Each case loads A (v8 group), B (v16 group), C (v24 group) and the E8M0
 # scale pairs (v0), sets vtype with vsetvl and frm, runs the instruction,
 # and checks the C group bytes and fflags against the Python reference
-# (G=1, psm=0, rnd=frm). Tail C columns hold sNaN and must stay unchanged
-# without raising NV. A failure exits with the failing case number.
+# (G=1, psm=0, rnd={rnd}; the integer MX rows do not use rnd). Tail C
+# columns hold sNaN and must stay unchanged without raising NV. A failure
+# exits with the failing case number.
 
 .global main
 main:
@@ -883,9 +914,9 @@ def emit_case(n, c, lines, data):
             )
 
 
-def write_test(path, doc, cases):
+def write_test(path, doc, cases, rnd_mode=None):
     lines, data = (
-        [HEADER.format(doc=doc)],
+        [HEADER.format(doc=doc, rnd=rnd_mode or DEFAULT_RND)],
         [".data", ".balign 64", "c_out:", "    .fill 256, 1, 0"],
     )
     for n, c in enumerate(cases, start=1):
@@ -941,7 +972,10 @@ def set_scale(g, v0, m, s, scale_a=None, scale_b=None):
     put_elem(v0, 16, m * R + s, pair)
 
 
-def special_cases(rng):
+def special_cases(rng, rnd_mode):
+    """The MX special-value cases, with expected values for rnd_mode."""
+    bc = functools.partial(build_case, rnd_mode=rnd_mode)
+
     def nan_scale(g, A, B, C, v0):
         set_scale(g, v0, 0, 1, scale_a=E8M0_NAN)
         for k in range(32, 48):
@@ -1109,17 +1143,13 @@ def special_cases(rng):
 
     e5 = (1, 1, 0)
     return [
-        build_case(rng, 2, 16, e5, "bs16", RNE, mutate=nan_scale, note="nan-scale"),
-        build_case(rng, 2, 16, e5, "bs32", RUP, mutate=scale_ovf, note="scale-ovf"),
-        build_case(rng, 2, 16, e5, "vm1", RNE, mutate=inf_times_zero, note="inf*0"),
-        build_case(rng, 2, 16, e5, "bs16", RTZ, mutate=inf_times_zero, note="inf*0"),
-        build_case(
-            rng, 4, 32, (0, 1, 0), "bs32", RNE, mutate=tiny_scale, note="tiny-scale"
-        ),
-        build_case(
-            rng, 2, 16, (0, 0, 1), "bs32", RNE, mutate=bf16_ovf, note="bf16-ovf"
-        ),
-        build_case(
+        bc(rng, 2, 16, e5, "bs16", RNE, mutate=nan_scale, note="nan-scale"),
+        bc(rng, 2, 16, e5, "bs32", RUP, mutate=scale_ovf, note="scale-ovf"),
+        bc(rng, 2, 16, e5, "vm1", RNE, mutate=inf_times_zero, note="inf*0"),
+        bc(rng, 2, 16, e5, "bs16", RTZ, mutate=inf_times_zero, note="inf*0"),
+        bc(rng, 4, 32, (0, 1, 0), "bs32", RNE, mutate=tiny_scale, note="tiny-scale"),
+        bc(rng, 2, 16, (0, 0, 1), "bs32", RNE, mutate=bf16_ovf, note="bf16-ovf"),
+        bc(
             rng,
             4,
             32,
@@ -1129,7 +1159,7 @@ def special_cases(rng):
             mutate=tiny_scale_min_subnormal,
             note="tiny-scale-min-subnormal",
         ),
-        build_case(
+        bc(
             rng,
             2,
             16,
@@ -1139,7 +1169,7 @@ def special_cases(rng):
             mutate=scale_pair_exact_unity,
             note="scale-pair-exact-unity",
         ),
-        build_case(
+        bc(
             rng,
             2,
             16,
@@ -1149,7 +1179,7 @@ def special_cases(rng):
             mutate=scale_rtz_max_finite,
             note="scale-rtz-max-finite",
         ),
-        build_case(
+        bc(
             rng,
             2,
             16,
@@ -1160,11 +1190,9 @@ def special_cases(rng):
             mutate=int_overflow,
             note="int-overflow",
         ),
-        build_case(rng, 4, 32, (1, 0, 0), "bs32", RDN, lmul=2, note="partial"),
-        build_case(
-            rng, 4, 32, (0, 0, 0), "bs32", RMM, int_inputs=True, lmul=2, note="partial"
-        ),
-        build_case(
+        bc(rng, 4, 32, (1, 0, 0), "bs32", RDN, lmul=2, note="partial"),
+        bc(rng, 4, 32, (0, 0, 0), "bs32", RMM, int_inputs=True, lmul=2, note="partial"),
+        bc(
             rng,
             8,
             64,
@@ -1175,7 +1203,7 @@ def special_cases(rng):
             mutate=nan_scale_b,
             note="nan-scale-b",
         ),
-        build_case(
+        bc(
             rng,
             4,
             32,
@@ -1185,7 +1213,7 @@ def special_cases(rng):
             mutate=double_round_fp,
             note="exact-scale",
         ),
-        build_case(
+        bc(
             rng,
             2,
             16,
@@ -1196,7 +1224,7 @@ def special_cases(rng):
             mutate=double_round_int,
             note="exact-scale",
         ),
-        build_case(
+        bc(
             rng,
             2,
             16,
@@ -1206,7 +1234,7 @@ def special_cases(rng):
             mutate=spec_example_2pow_20,
             note="spec-example-2pow-20",
         ),
-        build_case(
+        bc(
             rng,
             1,
             16,
@@ -1217,6 +1245,100 @@ def special_cases(rng):
             note="neg-zero-sum",
         ),
     ]
+
+
+def single_group(c_bits, terms):
+    """C[0][0] = c_bits and A[0][k] * B[k][0] = a * b for each (k, a, b) in
+    terms. Every other product of row 0 of A, and of those k rows of B in
+    other columns, is +-0, so C[0][0] shows these groups alone."""
+
+    def mutate(g, A, B, C, v0):
+        for k in range(g.K):
+            put_elem(A, g.eew_a, g.a_idx(0, k), 0)
+        for k, a, b in terms:
+            for j in range(1, g.M):
+                put_elem(B, g.eew_a, g.b_idx(k, j), 0)
+            put_elem(A, g.eew_a, g.a_idx(0, k), a)
+            put_elem(B, g.eew_a, g.b_idx(k, 0), b)
+        put_elem(C, g.sew, g.c_idx(0, 0), c_bits)
+
+    return mutate
+
+
+RND_DOC = """\
+The FP group profile G=1, psm=0, rnd={rnd}, selected by {override}.
+The same inputs run in test_ime_mx_rnd_xct.S, test_ime_mx_rnd_frm.S and
+test_ime_mx_rnd_rto.S; only the expected values differ. Per group, with
+e = 0 for vm=1:
+  xct: C = round_frm(C + S*2^e), one rounding (fp_add_internal).
+  frm: C = round_frm(C + round_frm(S*2^e)).
+  rto: C = round_frm(C + round_rto(S*2^e)); round-to-odd truncates, sets the
+       least significant bit when inexact, and overflows to the largest
+       finite value.
+Cases (C[0][0] shows the named effect; results for xct / frm / rto):
+  fused: vfmmacc.vv FP32, A[0][0] = B[0][0] = 1+2^-12, C = -1, RNE. S is
+    1 + 2^-11 + 2^-24: 0x3a000400 / 0x3a000000 NX / 0x3a000800 NX.
+  s-ovf: vfwmmacc.vv E4M3 -> FP16, one group of products 128*256 twice
+    (S = 2^16), C = -65504, RNE: 0x5000 (32) / 0x7c00 (+inf) OF|NX /
+    0x0000 OF|NX.
+  e4m3-ovf: vfmmacc.vv E4M3 -> E4M3, one product 16*32 = 512, C = +0, RNE:
+    the E4M3 NaN 0x7f OF|NX / the same / 448 (0x7e) OF|NX.
+Then random rows (vfmmacc FP32, vfwmmacc OFP8 -> FP16/BF16, vfqmmacc
+OFP8 -> FP32; vm=1, BS=32 and BS=16) and the cases of
+test_ime_mx_special.S (see its description; that file runs with rnd=frm),
+all with expected values for rnd={rnd}."""
+
+
+def rnd_cases(rnd_mode):
+    """The test_ime_mx_rnd_<rnd_mode>.S cases. Fixed seeds keep the inputs
+    the same for every rnd_mode."""
+    rng = random.Random(9)
+    bc = functools.partial(build_case, rnd_mode=rnd_mode)
+    fp32_a = 0x3F800800  # 1 + 2^-12
+    fp32_m1 = 0xBF800000  # -1.0
+    e4m3_128, e4m3_256 = 0x70, 0x78
+    e4m3_16, e4m3_32 = 0x58, 0x60
+    fp16_mmax = 0xFBFF  # -65504
+    cases = [
+        bc(
+            rng,
+            1,
+            32,
+            (0, 0, 0),
+            "vm1",
+            RNE,
+            mutate=single_group(fp32_m1, [(0, fp32_a, fp32_a)]),
+            note="fused",
+        ),
+        bc(
+            rng,
+            2,
+            16,
+            (0, 0, 0),
+            "vm1",
+            RNE,
+            mutate=single_group(
+                fp16_mmax, [(0, e4m3_128, e4m3_256), (1, e4m3_128, e4m3_256)]
+            ),
+            note="s-ovf",
+        ),
+        bc(
+            rng,
+            1,
+            8,
+            (0, 0, 0),
+            "vm1",
+            RNE,
+            mutate=single_group(0, [(0, e4m3_16, e4m3_32)]),
+            note="e4m3-ovf",
+        ),
+    ]
+    cases += [bc(rng, 1, 32, (0, 0, 0), "vm1", rm) for rm in (RNE, RTZ, RUP)]
+    for W, sew, alts in ((2, 16, (0, 1, 0)), (2, 16, (1, 0, 1)), (4, 32, (1, 1, 0))):
+        for n, mode in enumerate(ALL_MODES):
+            cases.append(bc(rng, W, sew, alts, mode, RMS[(n + sew) % len(RMS)]))
+    cases += special_cases(random.Random(10), rnd_mode)
+    return cases
 
 
 def zero_row0(g, A, C):
@@ -1694,7 +1816,9 @@ def main():
     }
     files["test_ime_mx_special.S"] = (
         (
-            "MX special values and block edge cases (see each case title). Reading\n"
+            "MX special values and block edge cases (see each case title), with\n"
+            "rnd=frm (ime_mx_rnd_frm_override.json); test_ime_mx_rnd_xct.S and\n"
+            "test_ime_mx_rnd_rto.S run the same cases under the other rnd values. Reading\n"
             "and combining the paired E8M0 scales into one internal exponent raises\n"
             "no flags; that exponent is applied exactly to the unrounded group sum\n"
             "(or, for the integer path, the exact dot product) before a single\n"
@@ -1745,7 +1869,8 @@ def main():
             "    representable in FP16 and flag-free, whereas rounding the scale\n"
             "    product 2^-30 to FP16 first would discard it as +0."
         ),
-        special_cases(rng),
+        special_cases(rng, "frm"),
+        "frm",
     )
     files["test_ime_mx_illegal.S"] = (
         (
@@ -1777,9 +1902,10 @@ def main():
             "  e4m3-ovf-max: under RTZ the overflow gives 448, the largest finite value.\n"
             "  e4m3-inf-nan: an E5M2 inf product rounded to E4M3 gives NaN with NV.\n"
             "  e4m3-scale-nan: a combined E8M0 exponent of 2^9, applied exactly to the\n"
-            "    unrounded group sum, overflows E4M3 at its single rounding under RNE,\n"
-            "    giving the canonical NaN, OF|NX.\n"
-            "  e4m3-scale-max: the same exactly scaled group sum under RTZ gives 448.\n"
+            "    unrounded group sum, overflows E4M3 when rnd=xct rounds C + S once\n"
+            "    under RNE, giving the canonical NaN, OF|NX.\n"
+            "  e4m3-scale-max: the same exactly scaled group sums under RTZ saturate at\n"
+            "    +-448 instead, OF|NX.\n"
             "Reserved OFP4 rows, the BS=16 LMUL limit, and vfmmacc vm=0 trap."
         ),
         ofp8_cases(random.Random(3)),
@@ -1795,8 +1921,19 @@ def main():
         ),
         fp_row_cases(rng),
     )
-    for name, (doc, cases) in files.items():
-        write_test(os.path.join(out, name), doc_lines(doc), cases)
+    for r in ("xct", "frm", "rto"):
+        override = (
+            "the default config"
+            if r == DEFAULT_RND
+            else f"ime_mx_rnd_{r}_override.json"
+        )
+        files[f"test_ime_mx_rnd_{r}.S"] = (
+            RND_DOC.format(rnd=r, override=override),
+            rnd_cases(r),
+            r,
+        )
+    for name, (doc, cases, *rnd_mode) in files.items():
+        write_test(os.path.join(out, name), doc_lines(doc), cases, *rnd_mode)
         print(f"{name}: {len(cases)} cases")
 
 

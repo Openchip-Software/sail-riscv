@@ -8,8 +8,9 @@
 # Each case loads A (v8 group), B (v16 group), C (v24 group) and the E8M0
 # scale pairs (v0), sets vtype with vsetvl and frm, runs the instruction,
 # and checks the C group bytes and fflags against the Python reference
-# (G=1, psm=0, rnd=frm). Tail C columns hold sNaN and must stay unchanged
-# without raising NV. A failure exits with the failing case number.
+# (G=1, psm=0, rnd=xct; the integer MX rows do not use rnd). Tail C
+# columns hold sNaN and must stay unchanged without raising NV. A failure
+# exits with the failing case number.
 
 .global main
 main:
