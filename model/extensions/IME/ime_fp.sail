@@ -18,7 +18,8 @@
 //   ime_fpx = NaN | +-inf | (-1)^sign * mant * 2^exp      (exact)
 //        |  ime_fpx_mul / ime_fpx_add (exact, NV flags only)
 //        v
-//   ime_fp_round (E4M3/E5M2/FP16/BF16/FP32/FP64, frm, RISC-V flags) -> C bits
+//   ime_fp_round     (E4M3/E5M2/FP16/BF16/FP32/FP64, frm, RISC-V flags) -> C bits
+//   ime_fp_round_odd (the same formats, round-to-odd, RISC-V flags)    -> C bits
 //
 // E2M1 is an input format only. Rounding to E2M1 or asking for an E2M1 NaN
 // is an internal error.
@@ -206,9 +207,14 @@ function ime_fpx_add(a : ime_fpx, b : ime_fpx, rm : rounding_mode) -> (bits_ffla
     },
   }
 
-// Round m * 2^e (m > 0, sign s) to an integer multiple of 2^q under rm.
-// Returns (r, inexact) with the rounded value r * 2^q.
-private function ime_round_int(s : bits(1), m : int, e : int, q : int, rm : rounding_mode) -> (int, bool) = {
+// Round m * 2^e (m > 0, sign s) to an integer multiple of 2^q under rm, or
+// to odd when odd is true (rm is then ignored). Returns (r, inexact) with
+// the rounded value r * 2^q. Round-to-odd truncates, then sets the least
+// significant bit of r when the result is inexact.
+// Examples (q = 0): 5 * 2^-1 RNE -> (2, true); 5 * 2^-1 odd -> (3, true);
+// 6 * 2^-1 odd -> (3, false).
+private function ime_round_int(s : bits(1), m : int, e : int, q : int, rm : rounding_mode,
+                               odd : bool) -> (int, bool) = {
   if e >= q then return (shl_int(m, e - q), false);
   let shift = q - e;
   let r0 = shr_int(m, shift);
@@ -216,7 +222,8 @@ private function ime_round_int(s : bits(1), m : int, e : int, q : int, rm : roun
   let half = shl_int(1, shift - 1);
   let r0_odd = ime_field(r0, 0, 1) == 1;
   let round_up : bool =
-    match rm {
+    if odd then rem > 0 & not(r0_odd)
+    else match rm {
       RM_RNE => rem > half | (rem == half & r0_odd),
       RM_RDN => s == 0b1 & rem > 0,
       RM_RUP => s == 0b0 & rem > 0,
@@ -263,7 +270,11 @@ function ime_fp_canonical_nan(f : ime_fp_fmt) -> bits(64) = {
 // (OF|NX); 480 RTZ -> 448 (OF|NX).
 //
 // E2M1 is not a C format. Its overflow rules are not defined here.
-function ime_fp_round(f : ime_fp_fmt, x : ime_fpx, rm : rounding_mode) -> (bits_fflags, bits(64)) = {
+//
+// With odd = true the rounding is round-to-odd (see ime_fp_round_odd) and
+// rm is ignored.
+private function ime_fp_round_mode(f : ime_fp_fmt, x : ime_fpx, rm : rounding_mode,
+                                   odd : bool) -> (bits_fflags, bits(64)) = {
   let mbits = ime_fmt_mbits(f);
   let bias = ime_fmt_bias(f);
   let emax_field = ime_pow2(ime_fmt_ebits(f)) - 1;
@@ -291,13 +302,13 @@ function ime_fp_round(f : ime_fp_fmt, x : ime_fpx, rm : rounding_mode) -> (bits_
       let E = ime_bit_len(m) - 1 + e;
 
       // Tininess after rounding: round to mbits+1 bits with unbounded range.
-      let (r_unb, _) = ime_round_int(s, m, e, E - mbits, rm);
+      let (r_unb, _) = ime_round_int(s, m, e, E - mbits, rm, odd);
       let E_after = if r_unb == ime_pow2(mbits + 1) then E + 1 else E;
       let tiny = E_after < emin;
 
       // Round to the format's precision; subnormals share quantum 2^(emin - mbits).
       var q : int = (if E > emin then E else emin) - mbits;
-      let (r0, inexact) = ime_round_int(s, m, e, q, rm);
+      let (r0, inexact) = ime_round_int(s, m, e, q, rm, odd);
       var r : int = r0;
       if r == ime_pow2(mbits + 1) then {
         r = shr_int(r, 1);
@@ -309,10 +320,11 @@ function ime_fp_round(f : ime_fp_fmt, x : ime_fpx, rm : rounding_mode) -> (bits_
       let frac = if normal then r - ime_pow2(mbits) else r;
 
       // Overflow: inf (E4M3: NaN) or the largest finite value, depending on
-      // rm and sign.
+      // rm and sign. Round-to-odd never rounds to inf: like round-towards-zero
+      // it gives the largest finite value.
       if biased > max_biased | (biased == max_biased & frac > max_frac) then {
-        let to_inf = rm == RM_RNE | rm == RM_RMM |
-                     (rm == RM_RUP & s == 0b0) | (rm == RM_RDN & s == 0b1);
+        let to_inf = not(odd) & (rm == RM_RNE | rm == RM_RMM |
+                                 (rm == RM_RUP & s == 0b0) | (rm == RM_RDN & s == 0b1));
         return (ofFlag() | nxFlag(),
                 if to_inf then (if has_inf then ime_fp_pack(f, s, emax_field, 0)
                                 else ime_fp_canonical_nan(f))
@@ -323,6 +335,29 @@ function ime_fp_round(f : ime_fp_fmt, x : ime_fpx, rm : rounding_mode) -> (bits_
        ime_fp_pack(f, s, biased, frac))
     },
   }
+}
+
+function ime_fp_round(f : ime_fp_fmt, x : ime_fpx, rm : rounding_mode) -> (bits_fflags, bits(64)) =
+  ime_fp_round_mode(f, x, rm, false)
+
+// fp_round_to_rto of the specification: round an exact value to C format f
+// with round-to-odd. The flags are those of the conversion under that rule:
+// NX when inexact, UF when also tiny (after rounding), OF and NX on
+// overflow. Overflow gives the largest finite value of f, as under
+// round-towards-zero; for E4M3 that is +-448, never the NaN.
+// Examples (FP16): 1 + 2^-11 -> 0x3c01 (NX); 2^16 -> 0x7bff (OF|NX).
+function ime_fp_round_odd(f : ime_fp_fmt, x : ime_fpx) -> (bits_fflags, bits(64)) =
+  ime_fp_round_mode(f, x, RM_RTZ, true)
+
+// fp_add_internal of the specification: add the exact value x to the C
+// operand c (format f) and round the sum once under rm. Example (FP32, RNE):
+// c = -1.0, x = 1 + 2^-11 + 2^-24 -> 2^-11 + 2^-24 (0x3a000400), no flags.
+function ime_fp_add_internal(f : ime_fp_fmt, c : bits(64), x : ime_fpx,
+                             rm : rounding_mode) -> (bits_fflags, bits(64)) = {
+  let (fc, xc) = ime_fp_decode_flags(f, c);
+  let (fadd, sum) = ime_fpx_add(xc, x, rm);
+  let (fround, r) = ime_fp_round(f, sum, rm);
+  (fc | fadd | fround, r)
 }
 
 // fp_add / fp_mul of the specification: operands and result in format f.
