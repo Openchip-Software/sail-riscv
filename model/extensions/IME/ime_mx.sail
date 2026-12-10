@@ -14,12 +14,16 @@
 // exact engine in ime_fp.sail.
 //
 // Disclosed FP group profile for every row: G=1, psm=0 (exact partial sum),
-// rnd=frm. One group is one sub-dot-product of W products:
+// and rnd from the config (ime_fp_rnd, default xct). One group is one
+// sub-dot-product of W products, and e = eA + eB - 254 (vm=0) or 0 (vm=1):
 //
 //   k:   |<- W ->|<- W ->| ...            (one LMUL=1 step = lambda groups)
 //   S  = exact sum of the W products of the group
-//   C  = round_frm(C + round_frm(S))                      (vm=1)
-//   C  = round_frm(C + round_frm(S * 2^(eA + eB - 254)))  (vm=0)
+//   C  = round_frm(C + S * 2^e)                     (rnd=xct, one rounding)
+//   C  = round_frm(C + round_frm(S * 2^e))          (rnd=frm)
+//   C  = round_frm(C + round_rto(S * 2^e))          (rnd=rto)
+//
+// The integer-input MX rows do not use rnd (S:1649-1653).
 //
 // The E8M0 scale pair is applied to S exactly as a combined exponent; neither
 // scale nor their product is converted to the C format, and reading and
@@ -32,6 +36,14 @@
 
 // FP group size G of the disclosed profile.
 private type ime_fp_grouping : Int = 1
+
+// Treatment of the group partial sum S before it is added to C (rnd_mode
+// of the specification, S:1580-1600). The specification prefers RND_XCT,
+// then RND_RTO, then RND_FRM (S:1630-1633).
+enum ime_rnd_mode = { RND_FRM, RND_RTO, RND_XCT }
+
+// The disclosed rnd, one value for every FP-input geometry.
+let ime_fp_rnd : ime_rnd_mode = config extensions.Zvvfmm.rnd
 
 // Width of one (scale_A, scale_B) E8M0 pair in v0.
 private let IME_SCALE_PAIR_BITS = 16
@@ -210,6 +222,25 @@ private function ime_fp_group_sum(g : ime_gemm_geom, i : nat, j : nat, k_lo : na
   (flags, S)
 }
 
+// round_group_sum and the final accumulation (S:5075-5087, S:5250-5256):
+// add the scaled exact group sum S to the C element acc under the disclosed
+// rnd. Returns the flags of every rounding step and the new C value.
+private function ime_fp_accumulate(fmt_C : ime_fp_fmt, acc : bits(64), S : ime_fpx,
+                                   rm : rounding_mode) -> (bits_fflags, bits(64)) =
+  match ime_fp_rnd {
+    RND_XCT => ime_fp_add_internal(fmt_C, acc, S, rm),
+    RND_FRM => {
+      let (flags_round, term) = ime_fp_round(fmt_C, S, rm);
+      let (flags_add, new_acc) = ime_fp_add(fmt_C, acc, term, rm);
+      (flags_round | flags_add, new_acc)
+    },
+    RND_RTO => {
+      let (flags_round, term) = ime_fp_round_odd(fmt_C, S);
+      let (flags_add, new_acc) = ime_fp_add(fmt_C, acc, term, rm);
+      (flags_round | flags_add, new_acc)
+    },
+  }
+
 // Microscaling block size from vtype.bs.
 private function ime_mx_block_size() -> nat =
   if vtype[vbs] == 0b1 then IME_MX_BLOCK_BS1 else IME_MX_BLOCK_BS0
@@ -258,12 +289,11 @@ function ime_fp_gemm(g : ime_gemm_geom, fmt_A : ime_fp_fmt, fmt_B : ime_fp_fmt, 
                   let k_lo : nat = step_k_lo + g0 * g.W;
                   let k_hi = ime_nat(k_lo + sizeof(ime_fp_grouping) * g.W - 1);
                   let (flags_sum, S) = ime_fp_group_sum(g, i, j, k_lo, k_hi, fmt_A, fmt_B, rm, vs1, vs2);
-                  // The exact scale precedes the single rounding of S to
-                  // fmt_C (S:2100-2109).
-                  let (flags_round, term) = ime_fp_round(fmt_C, ime_fpx_scale(scale_exp, S), rm);
-                  let (flags_add, new_acc) = ime_fp_add(fmt_C, acc, term, rm);
+                  // The exact scale precedes any rounding of S
+                  // (S:2100-2113).
+                  let (flags_acc, new_acc) = ime_fp_accumulate(fmt_C, acc, ime_fpx_scale(scale_exp, S), rm);
                   acc = new_acc;
-                  elem_flags = elem_flags | flags_sum | flags_round | flags_add
+                  elem_flags = elem_flags | flags_sum | flags_acc
                 }
               }
             }
