@@ -117,3 +117,49 @@ function test_ime_fp_round_ofp8() -> unit = {
   ime_test_check_round_ofp8(IME_E4M3, IME_FPX_FIN(0b0, 1, -10), RM_RNE, 0x00, ufFlag() | nxFlag());
   ime_test_check_round_ofp8(IME_E4M3, IME_FPX_FIN(0b0, 1, -10), RM_RUP, 0x01, ufFlag() | nxFlag())
 }
+
+// Round x to odd in format fmt and check the zero-extended encoding and
+// the flags.
+private function ime_test_check_round_odd(fmt : ime_fp_fmt, x : ime_fpx,
+                                          want_bits : bits(64), want_flags : bits(5)) -> unit = {
+  let (flags, bits) = ime_fp_round_odd(fmt, x);
+  assert(bits == want_bits, "IME round-to-odd: wrong encoding");
+  assert(flags == want_flags, "IME round-to-odd: wrong flags")
+}
+
+$[test]
+function test_ime_fp_round_odd() -> unit = {
+  // FP16 1 + 2^-11 lies between 1.0 and 1 + 2^-10: truncate, then set the
+  // least significant bit because the result is inexact.
+  ime_test_check_round_odd(IME_FP16, IME_FPX_FIN(0b0, 2049, -11), 0x0000_0000_0000_3c01, nxFlag());
+  // 1 + 3*2^-11 truncates to 1 + 2^-10, which is already odd.
+  ime_test_check_round_odd(IME_FP16, IME_FPX_FIN(0b0, 2051, -11), 0x0000_0000_0000_3c01, nxFlag());
+  // An exact value is unchanged and raises no flags.
+  ime_test_check_round_odd(IME_FP16, IME_FPX_FIN(0b1, 1, 0), 0x0000_0000_0000_bc00, zeros());
+  // Overflow gives the largest finite value, never inf: 2^16 -> 65504.
+  ime_test_check_round_odd(IME_FP16, IME_FPX_FIN(0b0, 1, 16), 0x0000_0000_0000_7bff, ofFlag() | nxFlag());
+  ime_test_check_round_odd(IME_FP16, IME_FPX_FIN(0b1, 1, 16), 0x0000_0000_0000_fbff, ofFlag() | nxFlag());
+  // E4M3: 512 overflows to 448 (0x7e), not to the NaN 0x7f.
+  ime_test_check_round_odd(IME_E4M3, IME_FPX_FIN(0b0, 1, 9), 0x0000_0000_0000_007e, ofFlag() | nxFlag());
+  // A value just above 448 also overflows: the odd neighbour of 448 would be
+  // the NaN encoding.
+  ime_test_check_round_odd(IME_E4M3, IME_FPX_FIN(0b0, 449, 0), 0x0000_0000_0000_007e, ofFlag() | nxFlag());
+  // Below the minimum FP32 subnormal 2^-149: truncates to 0, then becomes
+  // the minimum subnormal, UF|NX.
+  ime_test_check_round_odd(IME_FP32, IME_FPX_FIN(0b0, 1, -150), 0x0000_0000_0000_0001, ufFlag() | nxFlag())
+}
+
+$[test]
+function test_ime_fp_add_internal() -> unit = {
+  // FP32 C = -1.0 plus the exact product (1 + 2^-12)^2 = 1 + 2^-11 + 2^-24:
+  // one rounding keeps 2^-24, no flags.
+  let x = IME_FPX_FIN(0b0, 16785409, -24);
+  let (flags, r) = ime_fp_add_internal(IME_FP32, 0x0000_0000_bf80_0000, x, RM_RNE);
+  assert(r == 0x0000_0000_3a00_0400 & flags == zeros(), "IME fp_add_internal: FP32 fused result");
+  // FP16 C = -65504 plus the exact 2^16 gives 32 with no overflow.
+  let (flags16, r16) = ime_fp_add_internal(IME_FP16, 0x0000_0000_0000_fbff, IME_FPX_FIN(0b0, 1, 16), RM_RNE);
+  assert(r16 == 0x0000_0000_0000_5000 & flags16 == zeros(), "IME fp_add_internal: FP16 no overflow");
+  // A signaling NaN C raises NV and gives the canonical NaN.
+  let (flagsn, rn) = ime_fp_add_internal(IME_FP16, 0x0000_0000_0000_7c01, IME_FPX_FIN(0b0, 1, 0), RM_RNE);
+  assert(rn == 0x0000_0000_0000_7e00 & flagsn == nvFlag(), "IME fp_add_internal: sNaN C")
+}
