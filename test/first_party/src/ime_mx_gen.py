@@ -1147,12 +1147,8 @@ def special_cases(rng, rnd_mode):
         bc(rng, 2, 16, e5, "bs32", RUP, mutate=scale_ovf, note="scale-ovf"),
         bc(rng, 2, 16, e5, "vm1", RNE, mutate=inf_times_zero, note="inf*0"),
         bc(rng, 2, 16, e5, "bs16", RTZ, mutate=inf_times_zero, note="inf*0"),
-        bc(
-            rng, 4, 32, (0, 1, 0), "bs32", RNE, mutate=tiny_scale, note="tiny-scale"
-        ),
-        bc(
-            rng, 2, 16, (0, 0, 1), "bs32", RNE, mutate=bf16_ovf, note="bf16-ovf"
-        ),
+        bc(rng, 4, 32, (0, 1, 0), "bs32", RNE, mutate=tiny_scale, note="tiny-scale"),
+        bc(rng, 2, 16, (0, 0, 1), "bs32", RNE, mutate=bf16_ovf, note="bf16-ovf"),
         bc(
             rng,
             4,
@@ -1195,9 +1191,7 @@ def special_cases(rng, rnd_mode):
             note="int-overflow",
         ),
         bc(rng, 4, 32, (1, 0, 0), "bs32", RDN, lmul=2, note="partial"),
-        bc(
-            rng, 4, 32, (0, 0, 0), "bs32", RMM, int_inputs=True, lmul=2, note="partial"
-        ),
+        bc(rng, 4, 32, (0, 0, 0), "bs32", RMM, int_inputs=True, lmul=2, note="partial"),
         bc(
             rng,
             8,
@@ -1307,19 +1301,34 @@ def rnd_cases(rnd_mode):
     fp16_mmax = 0xFBFF  # -65504
     cases = [
         bc(
-            rng, 1, 32, (0, 0, 0), "vm1", RNE,
+            rng,
+            1,
+            32,
+            (0, 0, 0),
+            "vm1",
+            RNE,
             mutate=single_group(fp32_m1, [(0, fp32_a, fp32_a)]),
             note="fused",
         ),
         bc(
-            rng, 2, 16, (0, 0, 0), "vm1", RNE,
+            rng,
+            2,
+            16,
+            (0, 0, 0),
+            "vm1",
+            RNE,
             mutate=single_group(
                 fp16_mmax, [(0, e4m3_128, e4m3_256), (1, e4m3_128, e4m3_256)]
             ),
             note="s-ovf",
         ),
         bc(
-            rng, 1, 8, (0, 0, 0), "vm1", RNE,
+            rng,
+            1,
+            8,
+            (0, 0, 0),
+            "vm1",
+            RNE,
             mutate=single_group(0, [(0, e4m3_16, e4m3_32)]),
             note="e4m3-ovf",
         ),
