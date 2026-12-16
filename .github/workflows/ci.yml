@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - integrated-matrix-extension
+      - ime/0.17.1
   pull_request:
   workflow_dispatch:
   merge_group:
