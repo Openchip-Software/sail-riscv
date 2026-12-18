@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Test for IME matrix multiply-accumulate with the largest C register group,
 # EMUL_C=16, and for VL=0.
@@ -22,7 +23,7 @@
 #   7. vfmmacc.vv FP16 with the same overlapping layout raises illegal
 #      instruction.
 #
-# vtype 0x10000000000000C8: lambda=1, SEW=16, LMUL=1, ta, ma.
+# vtype IME_VTYPE(0x10, 0x0c8): lambda=1, SEW=16, LMUL=1, ta, ma.
 # vmmacc.vv  v16, v8, v12: funct6=0x38, vm=1, OPIVV => .word 0xe2c40857
 # vfmmacc.vv v16, v8, v12: funct6=0x14, vm=1, OPFVV => .word 0x52c41857
 # The vd=v8 forms are 0xe2c40457 and 0x52c41457.
@@ -34,7 +35,7 @@
 #define VFMMACC_VD8 .word 0x52c41457
 #define VMMACC_VS1_20 .word 0xe2ca0857
 #define VFMMACC_VS1_20 .word 0x52ca1857
-#define VTYPE_E16_L1 0x10000000000000C8
+#define VTYPE_E16_L1 IME_VTYPE(0x10, 0x0c8)
 
 .global main
 main:

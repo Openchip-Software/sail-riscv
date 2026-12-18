@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Test for IME transposing tile load (vmttl.v) and tile store (vmtts.v).
 #
@@ -36,10 +37,7 @@ main:
     #   56:8 reserved  7:vma  6:vta  5:3:vsew  2:0:vlmul
     # vsew=0b010 (e32), vlmul=0b000 (m1), vta=1, vma=1,
     # vlambda=0b010 (lambda=2) => 0x20000000000000D0.
-    li t0, 0x2000
-    slli t0, t0, 44          # t0 = 0x2000000000000000
-    li t1, 0xD0
-    or  t0, t0, t1
+    li t0, IME_VTYPE(0x20, 0x0d0)
     li a1, 4                 # AVL = 4
     vsetvl t2, a1, t0
 

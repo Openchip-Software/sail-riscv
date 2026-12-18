@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # vstart is VSTART_MANDATORY for the unscaled integer matrix
 # multiply-accumulate family: the specification requires an
@@ -24,7 +25,7 @@ main:
     la t0, trap_handler
     csrw mtvec, t0
 
-    li t0, 0x20000000000000D0   # lambda=2, SEW=32, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x20, 0x0d0)   # lambda=2, SEW=32, LMUL=1, ta, ma
     li a1, 4
     vsetvl t2, a1, t0
 

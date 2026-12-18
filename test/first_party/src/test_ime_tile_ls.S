@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Test for IME order-preserving tile load (vmtl.v) and tile store (vmts.v).
 #
@@ -34,10 +35,7 @@ main:
     #
     # vsew=0b010 (e32), vlmul=0b000 (m1), vta=1, vma=1, vlambda=0b010 (lambda=2)
     # => 0x20000000000000D0
-    li t0, 0x2000
-    slli t0, t0, 44          # t0 = 0x2000000000000000 (lambda=2 at bits 62:60)
-    li t1, 0xD0
-    or  t0, t0, t1           # t0 = 0x20000000000000D0
+    li t0, IME_VTYPE(0x20, 0x0d0)
     li a1, 4                 # AVL = 4 (VL we want)
     vsetvl t2, a1, t0        # rd=t2, rs1=a1 (AVL), rs2=t0 (vtype)
 

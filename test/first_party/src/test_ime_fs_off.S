@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Zvvfmm requires Zve32f, which requires Ext_F and therefore the
 # mstatus.FS != Off check (tbl-extensions S:808-843; ime_types.sail). Zvvmm
@@ -25,7 +26,7 @@ main:
     csrw mtvec, t0
 
     # ---- 1. vfmmacc.vv raises illegal instruction with FS=Off ----
-    li t0, 0x20000000000000D0 # lambda=2, SEW=32, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x20, 0x0d0) # lambda=2, SEW=32, LMUL=1, ta, ma
     li a1, 4
     vsetvl t2, a1, t0
 

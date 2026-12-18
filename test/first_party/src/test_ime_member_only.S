@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Decode-gate regression test for the individual IME computational
 # extensions (tbl-extensions). ime_member_only_override.json enables only
@@ -46,7 +47,7 @@ main:
 
     # ---- (a) vsetvl lambda=2 request at e8, LMUL=1, reads back lambda=2 ----
     li a0, 1
-    li t0, 0x20000000000000c0  # lambda=2, SEW=8, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x20, 0x0c0)  # lambda=2, SEW=8, LMUL=1, ta, ma
     li a1, 1
     vsetvl t2, a1, t0
     csrr t1, vtype
@@ -67,7 +68,7 @@ main:
     la t3, b_c8
     vle8.v v24, (t3)
 
-    li t0, 0x30000000000000c0  # lambda=4, SEW=8, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x30, 0x0c0)  # lambda=4, SEW=8, LMUL=1, ta, ma
     li a1, 4
     vsetvl t2, a1, t0
     li s1, 0
@@ -85,7 +86,7 @@ main:
 
     # ---- (c) vmmacc.vv SEW=16: still decodes, traps (Zvvi16mm not enabled) ----
     li a0, 3
-    li t0, 0x10000000000000c8  # lambda=1, SEW=16, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x10, 0x0c8)  # lambda=1, SEW=16, LMUL=1, ta, ma
     li a1, 4
     vsetvl t2, a1, t0
     li s1, 0
@@ -109,7 +110,7 @@ main:
     la t3, d_c16
     vle16.v v24, (t3)
 
-    li t0, 0x20000000000000c8  # lambda=2, SEW=16, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x20, 0x0c8)  # lambda=2, SEW=16, LMUL=1, ta, ma
     li a1, 2
     vsetvl t2, a1, t0
     csrwi frm, 0
@@ -130,7 +131,7 @@ main:
     # ---- (e) vfmmacc.vv FP16 x BF16 -> FP16: still decodes, traps ----
     # ---- (mixed input pair needs Zvvbf16mm too) ----
     li a0, 5
-    li t0, 0x22000000000000c8  # lambda=2, SEW=16, LMUL=1, altfmt_B=1, ta, ma
+    li t0, IME_VTYPE(0x22, 0x0c8)  # lambda=2, SEW=16, LMUL=1, altfmt_B=1, ta, ma
     li a1, 2
     vsetvl t2, a1, t0
     csrwi frm, 0
