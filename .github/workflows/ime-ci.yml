@@ -1,0 +1,196 @@
+name: IME CI
+
+# Pull requests get the checks that an IME change can break. Merges into an
+# integration branch also run the other regression suites, the SMT properties,
+# clang-tidy and a GCC build. The full platform matrix is in ci.yml.
+on:
+  push:
+    branches:
+      # Integration branches are named after the upstream release.
+      - "ime/[0-9]*"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+  # Test every merge.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: "Lint and generated tests"
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Ensure generated IME MX tests are up to date
+        run: |
+          python3 test/first_party/src/ime_mx_gen.py test/first_party/src
+          if [ -n "$(git status --porcelain -- test/first_party/src)" ]; then
+            git status --short -- test/first_party/src
+            git diff -- test/first_party/src
+            echo "Run 'python3 test/first_party/src/ime_mx_gen.py test/first_party/src' and commit the result."
+            exit 1
+          fi
+
+      - name: Ensure pre-commit checks pass
+        run: python3 -m pip install pre-commit && pre-commit run --all-files --show-diff-on-failure --color=always
+
+  build:
+    name: "Build and IME tests"
+    runs-on: ubuntu-26.04-arm
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+        with:
+          # Git history is needed for `git describe` in the build to work.
+          fetch-depth: 0
+
+      - name: Common setup
+        uses: ./.github/actions/sail-setup
+        with:
+          install-clang: "true"
+
+      - name: Build simulator and first-party tests
+        run: |
+          cmake -S . -B build -GNinja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DWARNINGS_AS_ERRORS=TRUE \
+            -DFIRST_PARTY_TESTS=TRUE \
+            -DENABLE_LTO=TRUE \
+            -DENABLE_CLANG_TIDY=${{ github.event_name != 'pull_request' }} \
+            -DCLANG_BIN="/usr/bin/clang-$CLANG_VERSION"
+          ninja -C build all
+
+      - name: Run IME tests
+        run: |
+          ctest --test-dir build -R '^first_party_.*_test_ime_' --no-tests=error --output-on-failure --parallel "$(nproc)"
+
+      - name: Run unit tests and other first-party tests
+        run: |
+          ctest --test-dir build -L TestAtBuildTime -E '_test_ime_|^smt_' --no-tests=error --output-on-failure --parallel "$(nproc)"
+
+      - name: Upload built simulator
+        uses: actions/upload-artifact@v7
+        with:
+          name: ime-ci-simulator
+          path: build/c_emulator/sail_riscv_sim
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build documentation and SMT targets
+        if: github.event_name != 'pull_request'
+        run: ninja -C build generated_sail_riscv_docs generated_smt_rv64d generated_smt_rv32d
+
+      - name: Check SMT properties
+        if: github.event_name != 'pull_request'
+        run: ctest --test-dir build -R '^smt_' --no-tests=error --output-on-failure
+
+  # The default configurations disable IME, so these suites check that the IME
+  # changes do not affect the existing behaviour.
+  suites:
+    name: "IME-off regression (${{ matrix.label }})"
+    needs: build
+    runs-on: ubuntu-26.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        # IME shares code with V, so pull requests run the vector suite.
+        label: ${{ fromJSON(github.event_name == 'pull_request' && '["VectorTest"]' || '["VectorTest", "GeneralTest", "HypervisorTest"]') }}
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Common setup
+        uses: ./.github/actions/sail-setup
+
+      - name: Download simulator
+        uses: actions/download-artifact@v8
+        with:
+          name: ime-ci-simulator
+          path: built_c_emulator
+
+      - name: Make downloaded simulator executable
+        # Artifacts do not keep file permissions.
+        run: chmod +rx built_c_emulator/sail_riscv_sim
+
+      - name: Get tests version
+        run: echo "SAIL_RISCV_TESTS_VERSION=$(cat test/sail_riscv_tests_version.txt)" >> "$GITHUB_ENV"
+
+      - name: Restore cached tests
+        uses: actions/cache/restore@v6
+        id: tests-cache
+        with:
+          path: build/test/${{ env.SAIL_RISCV_TESTS_VERSION }}
+          key: ime-ci-sail-riscv-tests-${{ env.SAIL_RISCV_TESTS_VERSION }}
+
+      - name: Configure suites
+        run: |
+          cmake -S . -B build -GNinja \
+            -DSAIL_RISCV_SIM=built_c_emulator/sail_riscv_sim \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DDOWNLOAD_CPP_DEPENDENCIES=FALSE \
+            -DENABLE_RISCV_TESTS=TRUE \
+            -DENABLE_RISCV_ARCH_TESTS=TRUE \
+            -DENABLE_DAMO_TESTS=TRUE \
+            -DENABLE_RISCV_VECTOR_TESTS_V64_E64=TRUE \
+            -DENABLE_RISCV_VECTOR_TESTS_V128_E32=TRUE
+
+      - name: Cache downloaded tests
+        # Pull requests can read the caches of their base branch.
+        if: github.event_name == 'push' && matrix.label == 'VectorTest' && steps.tests-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/test/${{ env.SAIL_RISCV_TESTS_VERSION }}
+          key: ${{ steps.tests-cache.outputs.cache-primary-key }}
+
+      - name: Run suite
+        run: |
+          ctest --test-dir build -L ${{ matrix.label }} --no-tests=error --output-on-failure --parallel "$(nproc)"
+
+  gcc:
+    name: "GCC build (x86-64, oldest CMake)"
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Common setup
+        uses: ./.github/actions/sail-setup
+        with:
+          cmake-version: "3.20.0"
+          model-compiler: "gcc"
+
+      - name: Build simulator and run unit tests
+        run: |
+          cmake -S . -B build -GNinja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DWARNINGS_AS_ERRORS=TRUE \
+            -DENABLE_LTO=TRUE
+          ninja -C build all
+          ctest --test-dir build -R '^unit_tests$' --output-on-failure
+
+  # The single status check to require in branch protection. It needs an explicit
+  # "success" from every job, because a job that never gets a runner reports
+  # neither "failure" nor "cancelled".
+  ime_ci_pass:
+    runs-on: ubuntu-26.04
+    needs: [lint, build, suites, gcc]
+    if: ${{ always() }}
+    steps:
+      - name: Check job results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e --argjson pr "$IS_PR" \
+            'to_entries | all(.value.result == "success" or ($pr and .key == "gcc" and .value.result == "skipped"))' \
+            <<<"$NEEDS"
