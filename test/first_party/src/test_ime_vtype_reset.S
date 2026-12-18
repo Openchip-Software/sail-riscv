@@ -9,8 +9,9 @@
 # below observes the state left by the simulator's single power-on
 # reset, before any code has written vtype.
 #
-# vtype bit positions at XLEN=64 (model/extensions/V/vext_regs.sail):
-#   vill = 63, vlambda = 62:60, vbs = 59, altfmt_A = 58, altfmt_B = 57.
+# vtype bit positions (model/extensions/V/vext_regs.sail):
+#   vill = XLEN-1, vlambda = XLEN-2:XLEN-4, vbs = XLEN-5,
+#   altfmt_A = XLEN-6, altfmt_B = XLEN-7.
 
 .global main
 main:
@@ -25,26 +26,26 @@ main:
 
     csrr t0, vtype
 
-    # vill (bit 63) must be 1.
+    # vill (bit XLEN-1) must be 1.
     bgez t0, fail
 
-    # vlambda (bits 62:60) must be 0b000.
-    srli t1, t0, 60
+    # vlambda (bits XLEN-2:XLEN-4) must be 0b000.
+    srli t1, t0, __riscv_xlen - 4
     andi t1, t1, 0x7
     bnez t1, fail
 
-    # vbs (bit 59) must be 0.
-    srli t1, t0, 59
+    # vbs (bit XLEN-5) must be 0.
+    srli t1, t0, __riscv_xlen - 5
     andi t1, t1, 0x1
     bnez t1, fail
 
-    # altfmt_A (bit 58) must be 0.
-    srli t1, t0, 58
+    # altfmt_A (bit XLEN-6) must be 0.
+    srli t1, t0, __riscv_xlen - 6
     andi t1, t1, 0x1
     bnez t1, fail
 
-    # altfmt_B (bit 57) must be 0.
-    srli t1, t0, 57
+    # altfmt_B (bit XLEN-7) must be 0.
+    srli t1, t0, __riscv_xlen - 7
     andi t1, t1, 0x1
     bnez t1, fail
 

@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Test for IME unscaled floating-point matrix multiply-accumulate (vfmmacc.vv).
 #
@@ -48,14 +49,14 @@ main:
 
     # --- Load the initial C tile into v16 as an EMUL_C=2 group ---
     # vtype: lambda=2, SEW=32, LMUL=2, ta, ma
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_init
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
 
     # --- Load A tile into v8 as LMUL=1 ---
-    li t0, 0x20000000000000D0 # lambda=2, SEW=32, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x20, 0x0d0) # lambda=2, SEW=32, LMUL=1, ta, ma
     la a0, a_tile
     li a1, 8
     vsetvl t2, a1, t0
@@ -75,7 +76,7 @@ main:
     .word 0x52c41857
 
     # --- Store the C tile back out of v16 ---
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_out
     li a1, 16
     vsetvl t2, a1, t0
@@ -121,14 +122,14 @@ main:
 
     # --- Load C2 into v16 as an EMUL_C=2 group. Active column-0 elements are
     # zero accumulators; inactive elements are sNaN sentinels. ---
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_init2
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
 
     # --- Reload A tile (v8) and B2 tile (v12) at LMUL=1 ---
-    li t0, 0x20000000000000D0
+    li t0, IME_VTYPE(0x20, 0x0d0)
     la a0, a_tile
     li a1, 8
     vsetvl t2, a1, t0
@@ -145,7 +146,7 @@ main:
     .word 0x52c41857
 
     # --- Store C2 back ---
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_out
     li a1, 16
     vsetvl t2, a1, t0
@@ -205,7 +206,7 @@ main:
     # M=2, K=2, N=2, EMUL_C=1; active C is flat elements 0..3.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     la a0, c64_zero
     li a1, 4
     vsetvl t2, a1, t0
@@ -227,14 +228,14 @@ main:
     vse64.v v16, (a0)
     la a0, c64_out
     la a2, expected64
-    li a3, 4
+    li a3, 8
 6:
-    ld t0, 0(a0)
-    ld t1, 0(a2)
+    lw t0, 0(a0)
+    lw t1, 0(a2)
     li a4, 9
     bne t0, t1, fail
-    addi a0, a0, 8
-    addi a2, a2, 8
+    addi a0, a0, 4
+    addi a2, a2, 4
     addi a3, a3, -1
     bnez a3, 6b
     csrr t0, fflags
@@ -246,7 +247,7 @@ main:
     # VL=4 activates one C column at flat elements 0,4,8,12.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x30000000000000C8
+    li t0, IME_VTYPE(0x30, 0x0c8)
     la a0, c16_zero
     li a1, 16
     vsetvl t2, a1, t0
@@ -280,12 +281,12 @@ main:
     # Packed half lanes are little-endian within each 32-bit storage element.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_init
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
-    li t0, 0x20000000000000D0
+    li t0, IME_VTYPE(0x20, 0x0d0)
     la a0, a16_pack32
     li a1, 8
     vsetvl t2, a1, t0
@@ -297,7 +298,7 @@ main:
     li a1, 4
     vsetvl t2, a1, t0
     .word 0x56c41857
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_out
     li a1, 16
     vsetvl t2, a1, t0
@@ -322,12 +323,12 @@ main:
     # Subtest 6: vfwmmacc.vv BF16->FP32 via altfmt_A=altfmt_B=1.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_init
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
-    li t0, 0x26000000000000D0
+    li t0, IME_VTYPE(0x26, 0x0d0)
     la a0, abf16_pack32
     li a1, 8
     vsetvl t2, a1, t0
@@ -339,7 +340,7 @@ main:
     li a1, 4
     vsetvl t2, a1, t0
     .word 0x56c41857
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_out
     li a1, 16
     vsetvl t2, a1, t0
@@ -364,7 +365,7 @@ main:
     # Subtest 7: vfwmmacc.vv FP32->FP64, SEW=64/lambda=2/W=2.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     la a0, c64_zero
     li a1, 4
     vsetvl t2, a1, t0
@@ -386,14 +387,14 @@ main:
     vse64.v v16, (a0)
     la a0, c64_out
     la a2, expected_w64
-    li a3, 4
+    li a3, 8
 9:
-    ld t0, 0(a0)
-    ld t1, 0(a2)
+    lw t0, 0(a0)
+    lw t1, 0(a2)
     li a4, 20
     bne t0, t1, fail
-    addi a0, a0, 8
-    addi a2, a2, 8
+    addi a0, a0, 4
+    addi a2, a2, 4
     addi a3, a3, -1
     bnez a3, 9b
     csrr t0, fflags
@@ -405,7 +406,7 @@ main:
     # Four half lanes are packed little-endian in each 64-bit storage element.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     la a0, c64_zero
     li a1, 4
     vsetvl t2, a1, t0
@@ -427,14 +428,14 @@ main:
     vse64.v v16, (a0)
     la a0, c64_out
     la a2, expected_q64
-    li a3, 4
+    li a3, 8
 10:
-    ld t0, 0(a0)
-    ld t1, 0(a2)
+    lw t0, 0(a0)
+    lw t1, 0(a2)
     li a4, 22
     bne t0, t1, fail
-    addi a0, a0, 8
-    addi a2, a2, 8
+    addi a0, a0, 4
+    addi a2, a2, 4
     addi a3, a3, -1
     bnez a3, 10b
     csrr t0, fflags
@@ -445,12 +446,12 @@ main:
     # Subtest 9: vfqmmacc.vv BF16->FP64 via altfmt_A=altfmt_B=1.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     la a0, c64_zero
     li a1, 4
     vsetvl t2, a1, t0
     vle64.v v16, (a0)
-    li t0, 0x26000000000000D8
+    li t0, IME_VTYPE(0x26, 0x0d8)
     la a0, abf16_pack64
     li a1, 4
     vsetvl t2, a1, t0
@@ -462,21 +463,21 @@ main:
     li a1, 4
     vsetvl t2, a1, t0
     .word 0x5ac41857
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     la a0, c64_out
     li a1, 4
     vsetvl t2, a1, t0
     vse64.v v16, (a0)
     la a0, c64_out
     la a2, expected_q64
-    li a3, 4
+    li a3, 8
 11:
-    ld t0, 0(a0)
-    ld t1, 0(a2)
+    lw t0, 0(a0)
+    lw t1, 0(a2)
     li a4, 24
     bne t0, t1, fail
-    addi a0, a0, 8
-    addi a2, a2, 8
+    addi a0, a0, 4
+    addi a2, a2, 4
     addi a3, a3, -1
     bnez a3, 11b
     csrr t0, fflags

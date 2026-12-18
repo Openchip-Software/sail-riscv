@@ -27,14 +27,14 @@ main:
     # ---- 1. vsetvl request lambda=8 at e16, m1, ta, ma ----
     # vtype = lambda=8, SEW=16, LMUL=1, ta, ma
     li t0, 0x4
-    slli t0, t0, 60
+    slli t0, t0, __riscv_xlen - 4
     li t1, 0xC8
     or t0, t0, t1
     vsetvl t2, a1, t0
 
     csrr t1, vtype
     li t2, 0x3
-    slli t2, t2, 60
+    slli t2, t2, __riscv_xlen - 4
     li t3, 0xC8
     or t2, t2, t3
     bne t1, t2, fail
@@ -42,14 +42,14 @@ main:
     # ---- 2. vsetvl request lambda=8 at e32, m1, ta, ma ----
     # vtype = lambda=8, SEW=32, LMUL=1, ta, ma
     li t0, 0x4
-    slli t0, t0, 60
+    slli t0, t0, __riscv_xlen - 4
     li t1, 0xD0
     or t0, t0, t1
     vsetvl t2, a1, t0
 
     csrr t1, vtype
     li t2, 0x2
-    slli t2, t2, 60
+    slli t2, t2, __riscv_xlen - 4
     li t3, 0xD0
     or t2, t2, t3
     bne t1, t2, fail

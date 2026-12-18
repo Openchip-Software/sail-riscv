@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Tile loads/stores must treat vstart like the base-V loads/stores: an
 # out-of-bounds vstart (>= VLMAX) raises an illegal-instruction exception,
@@ -77,16 +78,10 @@ main:
 
     la a2, dst_buf
     vse64.v v8, (a2)
-    li t2, -1
-    ld t0, 0(a2)
-    bne t0, t2, fail
-    ld t0, 8(a2)
-    bne t0, t2, fail
-    ld t0, 16(a2)
-    bne t0, t2, fail
-    li t2, 4
-    ld t0, 24(a2)
-    bne t0, t2, fail
+    check_dword 0, a2, -1
+    check_dword 8, a2, -1
+    check_dword 16, a2, -1
+    check_dword 24, a2, 4
 
     li a0, 0
     mv ra, t6

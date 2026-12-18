@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Test for IME octuple-widening floating-point matrix multiply-accumulate
 # (vf8wmmacc.vv, W=8, unscaled vm=1 form).
@@ -49,13 +50,13 @@ main:
     # r32: E2M1 -> FP32.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, r32_cinit
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
 
-    li t0, 0x20000000000000D0
+    li t0, IME_VTYPE(0x20, 0x0d0)
     li a1, 8
     vsetvl t2, a1, t0
     la a0, r32_a
@@ -67,7 +68,7 @@ main:
     vsetvl t2, a1, t0
     VF8WMMACC
 
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     li a1, 16
     vsetvl t2, a1, t0
     la a0, c_out
@@ -85,7 +86,7 @@ main:
     # r64a: E4M3 x E4M3 -> FP64.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     li a1, 4
     vsetvl t2, a1, t0
     la a0, r64a_cinit
@@ -111,13 +112,13 @@ main:
     # r64b: E4M3 (A) x E5M2 (B) -> FP64, LMUL=2.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     li a1, 4
     vsetvl t2, a1, t0
     la a0, r64b_cinit
     vle64.v v16, (a0)
 
-    li t0, 0x20000000000000D9
+    li t0, IME_VTYPE(0x20, 0x0d9)
     li a1, 8
     vsetvl t2, a1, t0
     la a0, r64b_a
@@ -125,11 +126,11 @@ main:
     la a0, r64b_b
     vle64.v v12, (a0)
 
-    li t0, 0x22000000000000D9   # altfmt_B=1 (E5M2)
+    li t0, IME_VTYPE(0x22, 0x0d9)   # altfmt_B=1 (E5M2)
     vsetvl t2, a1, t0
     VF8WMMACC
 
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     li a1, 4
     vsetvl t2, a1, t0
     la a0, c_out
@@ -146,7 +147,7 @@ main:
     # r64s: E5M2 (A) x E4M3 (B) special values; only NV expected.
     # =====================================================================
     csrw fflags, x0
-    li t0, 0x24000000000000D8   # altfmt_A=1 (E5M2)
+    li t0, IME_VTYPE(0x24, 0x0d8)   # altfmt_A=1 (E5M2)
     li a1, 4
     vsetvl t2, a1, t0
     la a0, r64s_cinit
@@ -174,7 +175,7 @@ main:
     # =====================================================================
 
     # vm=0 selects the MX form, and ime_override.json enables no MX extension.
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     li a1, 4
     vsetvl t2, a1, t0
     li s1, 0
@@ -184,7 +185,7 @@ main:
     bne s1, t1, fail
 
     # SEW=16 is reserved (EEW=2).
-    li t0, 0x20000000000000C8
+    li t0, IME_VTYPE(0x20, 0x0c8)
     li a1, 4
     vsetvl t2, a1, t0
     li s1, 0
@@ -194,7 +195,7 @@ main:
     bne s1, t1, fail
 
     # SEW=32 with altfmt_A=1 is the reserved OFP4 encoding.
-    li t0, 0x24000000000000D0
+    li t0, IME_VTYPE(0x24, 0x0d0)
     li a1, 4
     vsetvl t2, a1, t0
     li s1, 0
@@ -204,7 +205,7 @@ main:
     bne s1, t1, fail
 
     # vstart != 0.
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     li a1, 4
     vsetvl t2, a1, t0
     li t0, 1
@@ -240,12 +241,13 @@ check32:
 
 check64:
     la a0, c_out
+    slli a3, a3, 1
 1:
-    ld t0, 0(a0)
-    ld t1, 0(a2)
+    lw t0, 0(a0)
+    lw t1, 0(a2)
     bne t0, t1, fail
-    addi a0, a0, 8
-    addi a2, a2, 8
+    addi a0, a0, 4
+    addi a2, a2, 4
     addi a3, a3, -1
     bnez a3, 1b
     ret

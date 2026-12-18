@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # execute_ime_fp_engine and execute_ime_int_mx call set_vstart(zeros())
 # before RETIRE_SUCCESS, which also calls dirty_v_context() and sets
@@ -36,7 +37,7 @@ main:
     # =====================================================================
     # 1. vfmmacc.vv at VL=0.
     # =====================================================================
-    li t0, 0x20000000000000D0   # lambda=2, SEW=32, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x20, 0x0d0)   # lambda=2, SEW=32, LMUL=1, ta, ma
     li a1, 0
     vsetvl t2, a1, t0
     bnez t2, fail
@@ -62,7 +63,7 @@ main:
     li t0, MSTATUS_VS
     csrs mstatus, t0
 
-    li t0, 0x300000000000000b   # lambda=4, SEW=16, LMUL=8, ta, ma
+    li t0, IME_VTYPE(0x30, 0x00b)   # lambda=4, SEW=16, LMUL=8, ta, ma
     li a1, 0
     vsetvl t2, a1, t0
     bnez t2, fail

@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Test for IME integer matrix multiply-accumulate (vmmacc.vv).
 #
@@ -37,14 +38,14 @@ main:
 
     # --- Load the initial C tile into v16 as an EMUL_C=2 group ---
     # vtype: lambda=2, SEW=32, LMUL=2, ta, ma
-    li t0, 0x20000000000000D1 # lambda=2, SEW=32, LMUL=2, ta, ma
+    li t0, IME_VTYPE(0x20, 0x0d1) # lambda=2, SEW=32, LMUL=2, ta, ma
     la a0, c_init
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
 
     # --- Load A tile into v8 as LMUL=1 ---
-    li t0, 0x20000000000000D0 # lambda=2, SEW=32, LMUL=1, ta, ma
+    li t0, IME_VTYPE(0x20, 0x0d0) # lambda=2, SEW=32, LMUL=1, ta, ma
     la a0, a_tile
     li a1, 8
     vsetvl t2, a1, t0
@@ -64,7 +65,7 @@ main:
     .word 0xe2c40857
 
     # --- Store the C tile back out of v16 ---
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_out
     li a1, 16
     vsetvl t2, a1, t0

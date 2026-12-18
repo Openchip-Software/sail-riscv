@@ -85,7 +85,7 @@ Spec version: `riscv/integrated-matrix-extension` commit `58810918`, file `src/u
 
 - The disclosed FP group profile is fixed at `G=1`, `psm=0` (exact partial sums). `rnd` is selectable (`xct`, `frm`, `rto`) but is one value for every geometry; a disclosure that maps different `(SEW, W, lambda)` to different `rnd` values is not implemented.
 - C tile tail elements of the multiply-accumulate instructions are always left undisturbed; the model never reads `vta` in the GEMM paths. The specification permits this: `vta=0` requires it, and `vta=1` permits (but does not require) retaining the pre-instruction value instead of writing an all-ones `SEW`-bit pattern (S:2962-2984). The model never exercises the all-ones alternative `vta=1` also allows. This is unrelated to tile load/store, where the specification itself says the `vta`/`vma` fill policies do not apply and inactive/tail destination elements are always undisturbed (S:2682, S:2804) — the model already matches that mandatory behavior.
-- The first-party test matrix targets RV64 with `VLEN=256` only; other `VLEN`/`XLEN` combinations are untested.
+- The first-party test matrix runs on RV32 and RV64 with `VLEN=256` and `ELEN=64` only; other `VLEN`/`ELEN` combinations are untested.
 
 ## Targeted tests
 
@@ -177,18 +177,20 @@ The microscaling-specific tests (`test_ime_mx_*.S`, `test_ime_fp_rows.S`, genera
 
 ## How to run the targeted IME checks
 
-The IME test targets follow the naming `build_${arch}_${test_source}` and `first_party_${arch}_${test_source}`, one pair per `add_ime_test(...)` entry in `test/first_party/CMakeLists.txt`; `${arch}` is `rv64d` for every current entry. From a configured build directory:
+The IME test targets follow the naming `build_${arch}_${test_source}` and `first_party_${arch}_${test_source}`, one pair per XLEN for each `add_ime_test(...)` entry in `test/first_party/CMakeLists.txt`; `${arch}` is `rv32d` or `rv64d`. `common/ime.S` holds the helpers that keep the tests independent of XLEN. From a configured build directory:
 
 ```sh
 cmake --build build -j$(nproc)
-ctest --test-dir build -R 'first_party_rv64d_test_ime_' --output-on-failure
+ctest --test-dir build -R 'first_party_rv(32|64)d_test_ime_' --output-on-failure
 ```
 
 This assumes `FIRST_PARTY_TESTS` was enabled at configure time and the RISC-V cross-compiler prerequisites (Clang or GCC) are on `PATH`. The simulator runs each IME test with:
 
 ```text
---enable-experimental-extensions --config build/config/rv64d_v256_e64.json --config-override test/first_party/src/<the test's own override JSON>
+--enable-experimental-extensions --config build/config/${arch}_v256_e64.json --config-override test/first_party/src/<the test's own override JSON>
 ```
+
+On RV32 a second override, `ime_rv32_override.json`, limits the index EEW of the indexed vector loads and stores to 32, because V does not support `EEW=64` indices when `XLEN=32`.
 
 ## Microscaling (MX) matrix multiply-accumulate
 
@@ -234,6 +236,6 @@ ime_fp.sail         exact values (unbounded ints) + IEEE rounding with RISC-V fl
 ## Open work
 
 1. The implemented disclosure profiles are `G=1`, `psm=0` with one `rnd` value (`xct`, `frm` or `rto`) for every geometry. Other `G` values, `psm=1`, and a different `rnd` per `(SEW, W, lambda)` are not implemented.
-2. The tests cover only RV64 with `VLEN=256`. Other `VLEN` values, RV32, and other `XLEN`/`ELEN` combinations are untested.
+2. The tests cover only `VLEN=256` with `ELEN=64`, on RV32 and RV64. Other `VLEN` and `ELEN` values are untested.
 3. The multiply-accumulate paths never write the all-ones tail pattern that `vta=1` permits. They always leave tail elements undisturbed.
 4. Masked, tail, and trap/restart behavior is tested only for the lambda, LMUL and SEW combinations of the targeted tests above.

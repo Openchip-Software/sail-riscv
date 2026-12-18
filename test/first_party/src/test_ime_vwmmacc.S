@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Test for IME double-widening integer matrix multiply-accumulate (vwmmacc.vv,
 # W=2). Each A/B input element is SEW/2 bits wide, two packed per SEW-bit
@@ -33,13 +34,13 @@ main:
     #   EMUL_C=2. Active C is the 4x2 row-major block at flat indices 0..7.
     # ===================================================================
     # Load C init (EMUL_C=2 group) as SEW=32, LMUL=2.
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_zero
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
     # Load A (LMUL=1) and B (LMUL=1) at SEW=32, lambda=2.
-    li t0, 0x20000000000000D0
+    li t0, IME_VTYPE(0x20, 0x0d0)
     la a0, a_rowA
     li a1, 8
     vsetvl t2, a1, t0
@@ -53,7 +54,7 @@ main:
     vsetvl t2, a1, t0
     .word 0xe6c40857
     # Store C and check active outputs (word offsets = flat*4).
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_out
     li a1, 16
     vsetvl t2, a1, t0
@@ -77,7 +78,7 @@ main:
     #   EMUL_C=1. Active C is the 4x1 column at flat indices 0,4,8,12.
     #   altfmt_A=0 (signed), altfmt_B=1 (unsigned); B packs an unsigned 200.
     # ===================================================================
-    li t0, 0x32000000000000C8
+    li t0, IME_VTYPE(0x32, 0x0c8)
     la a0, c_zero
     li a1, 16
     vsetvl t2, a1, t0
@@ -112,7 +113,7 @@ main:
     #   EMUL_C=1. Active C is the 2x2 block at flat indices 0..3.
     #   altfmt_A=altfmt_B=1; A packs 0x80000001 read as unsigned.
     # ===================================================================
-    li t0, 0x26000000000000D8
+    li t0, IME_VTYPE(0x26, 0x0d8)
     la a0, c_zero
     li a1, 4
     vsetvl t2, a1, t0
@@ -134,10 +135,10 @@ main:
     vse64.v v16, (a0)
 
     la a0, c_out
-    ld t0, 0(a0);  li t1, 0x100000012; bne t0, t1, fail
-    ld t0, 8(a0);  li t1, 0x80000004;  bne t0, t1, fail
-    ld t0, 16(a0); li t1, 52;          bne t0, t1, fail
-    ld t0, 24(a0); li t1, 12;          bne t0, t1, fail
+    check_dword 0, a0, 0x100000012
+    check_dword 8, a0, 0x80000004
+    check_dword 16, a0, 52
+    check_dword 24, a0, 12
 
     # ===================================================================
     # Row D: Int4->Int8, signed/signed
@@ -145,12 +146,12 @@ main:
     #   EMUL_C=2. Active C is the 8x1 column at flat indices 0,4,...,28.
     #   Exercises packed 4-bit (nibble) lanes, two per byte.
     # ===================================================================
-    li t0, 0x30000000000000C1
+    li t0, IME_VTYPE(0x30, 0x0c1)
     la a0, c_zero
     li a1, 64
     vsetvl t2, a1, t0
     vle8.v v16, (a0)
-    li t0, 0x30000000000000C0
+    li t0, IME_VTYPE(0x30, 0x0c0)
     la a0, a_rowD
     li a1, 32
     vsetvl t2, a1, t0
@@ -162,7 +163,7 @@ main:
     li a1, 4
     vsetvl t2, a1, t0
     .word 0xe6c40857
-    li t0, 0x30000000000000C1
+    li t0, IME_VTYPE(0x30, 0x0c1)
     la a0, c_out
     li a1, 64
     vsetvl t2, a1, t0

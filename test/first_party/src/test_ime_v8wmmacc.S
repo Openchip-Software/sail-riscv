@@ -1,4 +1,5 @@
 #include "common/encoding.h"
+#include "common/ime.S"
 
 # Test for IME octuple-widening integer matrix multiply-accumulate (v8wmmacc.vv,
 # W=8). Each A/B input element is SEW/8 bits wide, eight packed per SEW-bit
@@ -40,13 +41,13 @@ main:
     #   EMUL_C=2. Active C is the 4x2 row-major block at flat indices 0..7.
     # ===================================================================
     # Load C init (EMUL_C=2 group) as SEW=32, LMUL=2.
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_zero
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
     # Load A (8 storage words) and B (4 storage words) at SEW=32, LMUL=1.
-    li t0, 0x20000000000000D0
+    li t0, IME_VTYPE(0x20, 0x0d0)
     la a0, a_rowA
     li a1, 8
     vsetvl t2, a1, t0
@@ -60,7 +61,7 @@ main:
     vsetvl t2, a1, t0
     .word 0xeec40857
     # Store C and check active outputs (word offsets = flat*4).
-    li t0, 0x20000000000000D1
+    li t0, IME_VTYPE(0x20, 0x0d1)
     la a0, c_out
     li a1, 16
     vsetvl t2, a1, t0
@@ -84,12 +85,12 @@ main:
     #   EMUL_C=2. altfmt_A=1 (unsigned), altfmt_B=0 (signed); A packs an
     #   unsigned nibble 0xf (=15) read positive, B packs a signed -1 (0xf).
     # ===================================================================
-    li t0, 0x24000000000000D1
+    li t0, IME_VTYPE(0x24, 0x0d1)
     la a0, c_zero
     li a1, 16
     vsetvl t2, a1, t0
     vle32.v v16, (a0)
-    li t0, 0x24000000000000D0
+    li t0, IME_VTYPE(0x24, 0x0d0)
     la a0, a_rowB
     li a1, 8
     vsetvl t2, a1, t0
@@ -101,7 +102,7 @@ main:
     li a1, 4
     vsetvl t2, a1, t0
     .word 0xeec40857
-    li t0, 0x24000000000000D1
+    li t0, IME_VTYPE(0x24, 0x0d1)
     la a0, c_out
     li a1, 16
     vsetvl t2, a1, t0
@@ -124,7 +125,7 @@ main:
     #   SEW=64, lambda=2, LMUL=1, VL=4 => M=2, N=2, K_eff=16, storage_K=2,
     #   EMUL_C=1. Active C is the 2x2 block at flat indices 0..3.
     # ===================================================================
-    li t0, 0x20000000000000D8
+    li t0, IME_VTYPE(0x20, 0x0d8)
     la a0, c_zero
     li a1, 4
     vsetvl t2, a1, t0
@@ -146,10 +147,10 @@ main:
     vse64.v v16, (a0)
 
     la a0, c_out
-    ld t0, 0(a0);  li t1, 7;   bne t0, t1, fail
-    ld t0, 8(a0);  li t1, 6;   bne t0, t1, fail
-    ld t0, 16(a0); li t1, 4;   bne t0, t1, fail
-    ld t0, 24(a0); li t1, -1;  bne t0, t1, fail
+    check_dword 0, a0, 7
+    check_dword 8, a0, 6
+    check_dword 16, a0, 4
+    check_dword 24, a0, -1
 
     # ===================================================================
     # Row D: Int8->Int64, signed A / unsigned B (mixed sign), LMUL=2
@@ -158,12 +159,12 @@ main:
     #   loaded as LMUL=2 register groups (v8/v9 and v12/v13). altfmt_A=0
     #   (signed), altfmt_B=1 (unsigned); B packs an unsigned 200 (0xc8).
     # ===================================================================
-    li t0, 0x22000000000000D8
+    li t0, IME_VTYPE(0x22, 0x0d8)
     la a0, c_zero
     li a1, 4
     vsetvl t2, a1, t0
     vle64.v v16, (a0)
-    li t0, 0x22000000000000D9
+    li t0, IME_VTYPE(0x22, 0x0d9)
     la a0, a_rowD
     li a1, 8
     vsetvl t2, a1, t0
@@ -175,17 +176,17 @@ main:
     li a1, 8
     vsetvl t2, a1, t0
     .word 0xeec40857
-    li t0, 0x22000000000000D8
+    li t0, IME_VTYPE(0x22, 0x0d8)
     la a0, c_out
     li a1, 4
     vsetvl t2, a1, t0
     vse64.v v16, (a0)
 
     la a0, c_out
-    ld t0, 0(a0);  li t1, 4;    bne t0, t1, fail
-    ld t0, 8(a0);  li t1, 200;  bne t0, t1, fail
-    ld t0, 16(a0); li t1, 0;    bne t0, t1, fail
-    ld t0, 24(a0); li t1, -197; bne t0, t1, fail
+    check_dword 0, a0, 4
+    check_dword 8, a0, 200
+    check_dword 16, a0, 0
+    check_dword 24, a0, -197
 
     li a0, 0
     mv ra, t6
