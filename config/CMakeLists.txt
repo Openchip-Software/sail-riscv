@@ -62,6 +62,14 @@ foreach(CONFIG__BASE__XLEN IN ITEMS 32 64)
                 set(CONFIG__STATEEN__P1P13 CSRBit_ReadOnlyZero)
             endif()
 
+            # The maximum index EEW is ELEN, except that the V extension and Zve64*
+            # do not support EEW=64 for index values when XLEN=32.
+            if((CONFIG_XLEN_IS_32 STREQUAL true) AND (CONFIG__V__ELEN_EXP GREATER 5))
+                set(CONFIG__V__MAX_INDEX_EEW_EXP 5)
+            else()
+                set(CONFIG__V__MAX_INDEX_EEW_EXP ${CONFIG__V__ELEN_EXP})
+            endif()
+
             # GEILEN is at most XLEN-1.
             math(EXPR CONFIG__H__GEILEN "${CONFIG__BASE__XLEN} - 1")
 

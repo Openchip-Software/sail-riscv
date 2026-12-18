@@ -736,8 +736,8 @@
       "vl_use_ceil": false,
       // The maximum index EEW for indexed vector addressing mode, as
       // a power of 2.  This must be at least 3 but must not exceed
-      // the supported ELEN.
-      "max_index_eew_exp": @CONFIG__V__ELEN_EXP@,
+      // the supported ELEN or XLEN.
+      "max_index_eew_exp": @CONFIG__V__MAX_INDEX_EEW_EXP@,
       "vstart": {
         // The vector specification permits implementations to raise an
         // illegal instruction exception when `vstart` is non-zero for
