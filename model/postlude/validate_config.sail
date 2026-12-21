@@ -326,6 +326,11 @@ private function check_vext_config() -> bool = {
     valid = false;
     print_endline("The maximum index EEW is 2^" ^ dec_str(max_index_eew) ^ " but it should be at least 2^3.");
   };
+  // The V extension and Zve64* do not support EEW=64 for index values when XLEN=32.
+  if max_index_eew > log2_xlen then {
+    valid = false;
+    print_endline("The maximum index EEW is 2^" ^ dec_str(max_index_eew) ^ " but XLEN is 2^" ^ dec_str(log2_xlen) ^ ": the index EEW must not exceed XLEN.");
+  };
   if vector_support_level >= Float_single & not(config extensions.F.supported : bool) then {
     valid = false;
     print_endline("Zve*f is enabled but F is disabled: supporting Zve*f requires F.");
